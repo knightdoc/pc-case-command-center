@@ -1,0 +1,5 @@
+# Local secrets and runtime state — never commit these
+pihole-helper-config.json
+*.log
+*.backup-*.html
+EdgeProfile/
