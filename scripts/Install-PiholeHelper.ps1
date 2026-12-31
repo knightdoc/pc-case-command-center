@@ -86,13 +86,16 @@ if ((Test-Path $newDashboard) -and (Test-Path $installedDashboard)) {
 # --- Scheduled task at sign-in ---
 $user = "$env:USERDOMAIN\$env:USERNAME"
 $helper = Join-Path $installDir "Start-PiholeHelper.ps1"
-$action = New-ScheduledTaskAction -Execute "powershell.exe" `
-    -Argument "-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File `"$helper`""
+# conhost --headless: no console window at all. Plain powershell.exe with
+# -WindowStyle Hidden can still leave a blank terminal window on Windows 11,
+# and closing that window kills the script (exit 0xC000013A).
+$action = New-ScheduledTaskAction -Execute "$env:SystemRoot\System32\conhost.exe" `
+    -Argument "--headless powershell.exe -NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File `"$helper`""
 $trigger = New-ScheduledTaskTrigger -AtLogOn -User $user
 $principal = New-ScheduledTaskPrincipal -UserId $user -LogonType Interactive -RunLevel Limited
 $settings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries `
     -StartWhenAvailable -ExecutionTimeLimit (New-TimeSpan -Hours 0) `
-    -RestartCount 3 -RestartInterval (New-TimeSpan -Minutes 1)
+    -RestartCount 10 -RestartInterval (New-TimeSpan -Minutes 1)
 Register-ScheduledTask -TaskName "PC Command Center - Pi-hole Helper" -Action $action `
     -Trigger $trigger -Principal $principal -Settings $settings `
     -Description "Relays Pi-hole stats to the PC Command Center dashboard on 127.0.0.1:8086." `

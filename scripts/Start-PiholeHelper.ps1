@@ -69,10 +69,30 @@ function Get-PiholeStats {
     return $stats
 }
 
-$listener = New-Object System.Net.Sockets.TcpListener([System.Net.IPAddress]::Loopback, $Port)
-$listener.Start()
+# Bind with retries: after a reboot or an update, the previous helper
+# instance can hold the port for a few seconds. If the port never frees
+# up, exit non-zero so Task Scheduler's restart-on-failure kicks in
+# instead of the task quietly sitting in "Ready" with the tile on DEMO.
+$listener = $null
+$started = $false
+for ($attempt = 1; $attempt -le 24; $attempt++) {
+    try {
+        $listener = New-Object System.Net.Sockets.TcpListener([System.Net.IPAddress]::Loopback, $Port)
+        $listener.Start()
+        $started = $true
+        break
+    } catch {
+        Write-Log "WARN: port $Port not free yet (attempt $attempt/24): $($_.Exception.Message)"
+        Start-Sleep -Seconds 5
+    }
+}
+if (-not $started) {
+    Write-Log "ERROR: could not bind 127.0.0.1:$Port after 2 minutes; exiting so Task Scheduler can restart the helper."
+    exit 1
+}
 Write-Log "Pi-hole helper listening on http://127.0.0.1:$Port/pihole.json (Pi-hole at $baseUrl)"
 
+$consecutiveErrors = 0
 while ($true) {
     $client = $null
     try {
@@ -107,8 +127,15 @@ while ($true) {
         $stream.Write($headerBytes, 0, $headerBytes.Length)
         $stream.Write($bytes, 0, $bytes.Length)
         $stream.Flush()
+        $consecutiveErrors = 0
     } catch {
-        Write-Log "ERROR handling request: $($_.Exception.Message)"
+        $consecutiveErrors++
+        Write-Log "ERROR handling request ($consecutiveErrors in a row): $($_.Exception.Message)"
+        if ($consecutiveErrors -ge 10) {
+            Write-Log "ERROR: too many consecutive failures; exiting so Task Scheduler can restart the helper."
+            exit 1
+        }
+        Start-Sleep -Seconds 2
     } finally {
         if ($client) { $client.Close() }
     }
